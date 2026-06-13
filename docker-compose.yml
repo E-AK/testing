@@ -1,0 +1,190 @@
+x-app-env: &app-env
+  APP_NAME: ${APP_NAME:-Laravel}
+  APP_ENV: ${APP_ENV:-local}
+  APP_KEY: ${APP_KEY:-}
+  APP_DEBUG: ${APP_DEBUG:-true}
+  APP_URL: ${APP_URL:-http://localhost:8000}
+  DB_CONNECTION: pgsql
+  DB_HOST: postgres
+  DB_PORT: 5432
+  DB_DATABASE: ${DB_DATABASE:-laravel}
+  DB_USERNAME: ${DB_USERNAME:-laravel}
+  DB_PASSWORD: ${DB_PASSWORD:-secret}
+  SESSION_DRIVER: redis
+  CACHE_STORE: redis
+  QUEUE_CONNECTION: rabbitmq
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  REDIS_CLIENT: phpredis
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:-laravel}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-secret}
+  RABBITMQ_VHOST: ${RABBITMQ_VHOST:-/}
+  RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-default}
+  API_DOCS_ENABLED: "true"
+  SMS_GATEWAY_RATE_LIMIT: ${SMS_GATEWAY_RATE_LIMIT:-60}
+  EMAIL_GATEWAY_RATE_LIMIT: ${EMAIL_GATEWAY_RATE_LIMIT:-120}
+  OCTANE_SERVER: roadrunner
+  OCTANE_WORKERS: auto
+  OCTANE_MAX_REQUESTS: "1000"
+
+x-php-base: &php-base
+  image: notification-service:base
+  build:
+    context: .
+    dockerfile: docker/php/Dockerfile
+    target: base
+
+services:
+  init:
+    <<: *php-base
+    environment:
+      <<: *app-env
+      RUN_MIGRATIONS: "true"
+    volumes:
+      - app_runtime:/var/www/html/storage/framework
+    command: ["php", "-r", "echo 'Bootstrap complete.';"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    <<: *php-base
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment:
+      <<: *app-env
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - app_runtime:/var/www/html/storage/framework
+    healthcheck:
+      test: ["CMD-SHELL", "php -r \"exit((int)(@file_get_contents('http://127.0.0.1:8000/up') === false));\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  queue-high:
+    <<: *php-base
+    environment:
+      <<: *app-env
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - app_runtime:/var/www/html/storage/framework
+    command: ["php", "artisan", "queue:work", "rabbitmq", "--queue=notifications-high", "--sleep=1", "--tries=5", "--max-time=3600"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  queue-low:
+    <<: *php-base
+    environment:
+      <<: *app-env
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - app_runtime:/var/www/html/storage/framework
+    command: ["php", "artisan", "queue:work", "rabbitmq", "--queue=notifications-low", "--sleep=1", "--tries=5", "--max-time=3600"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  test:
+    profiles: ["test"]
+    image: notification-service:test
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      target: test
+    environment:
+      <<: *app-env
+      APP_ENV: testing
+      RUN_MIGRATIONS: "false"
+      QUEUE_CONNECTION: sync
+      RABBITMQ_HOST: rabbitmq
+      DB_HOST: postgres
+      REQUIRE_RABBITMQ: "true"
+    volumes:
+      - app_runtime:/var/www/html/storage/framework
+    command: ["php", "artisan", "test", "--no-tia"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-laravel}
+      POSTGRES_USER: ${DB_USERNAME:-laravel}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-laravel} -d ${DB_DATABASE:-laravel}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-laravel}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-secret}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  app_runtime:

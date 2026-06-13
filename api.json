@@ -1,0 +1,347 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "Laravel API",
+        "version": "1.0.0",
+        "description": "Notification Service API. Bulk SMS/Email dispatch with priority queues and delivery tracking."
+    },
+    "servers": [
+        {
+            "url": "http://localhost/api"
+        }
+    ],
+    "tags": [
+        {
+            "name": "Notifications"
+        }
+    ],
+    "paths": {
+        "/notifications/bulk": {
+            "post": {
+                "operationId": "bulkSendNotification",
+                "tags": [
+                    "Notifications"
+                ],
+                "parameters": [
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true,
+                        "description": "Required idempotency key for duplicate request protection.",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/BulkSendNotificationRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Idempotent replay of an existing batch.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/BatchSendResource"
+                                        }
+                                    },
+                                    "required": [
+                                        "data"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationException"
+                    },
+                    "202": {
+                        "description": "Batch accepted for processing.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/BatchSendResource"
+                                        }
+                                    },
+                                    "required": [
+                                        "data"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Idempotency-Key reused with a different request payload.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/subscribers/{subscriberId}/notifications": {
+            "get": {
+                "operationId": "subscriberNotifications",
+                "tags": [
+                    "Notifications"
+                ],
+                "parameters": [
+                    {
+                        "name": "subscriberId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "schema": {
+                            "$ref": "#/components/schemas/NotificationStatus"
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "`NotificationCollection`",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/NotificationCollection"
+                                        }
+                                    },
+                                    "required": [
+                                        "data"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationException"
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "BatchSendResource": {
+                "type": "object",
+                "properties": {
+                    "batch_id": {
+                        "type": "string"
+                    },
+                    "queued_count": {
+                        "type": "integer"
+                    },
+                    "skipped_count": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "batch_id",
+                    "queued_count",
+                    "skipped_count"
+                ],
+                "title": "BatchSendResource"
+            },
+            "BulkSendNotificationRequest": {
+                "type": "object",
+                "properties": {
+                    "idempotency_key": {
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    "channel": {
+                        "$ref": "#/components/schemas/NotificationChannel"
+                    },
+                    "priority": {
+                        "$ref": "#/components/schemas/NotificationPriority"
+                    },
+                    "message": {
+                        "type": "string",
+                        "maxLength": 1000
+                    },
+                    "recipient_ids": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "minItems": 1
+                    }
+                },
+                "required": [
+                    "idempotency_key",
+                    "channel",
+                    "priority",
+                    "message",
+                    "recipient_ids"
+                ],
+                "title": "BulkSendNotificationRequest"
+            },
+            "NotificationChannel": {
+                "type": "string",
+                "enum": [
+                    "sms",
+                    "email"
+                ],
+                "title": "NotificationChannel"
+            },
+            "NotificationCollection": {
+                "type": "array",
+                "items": {
+                    "$ref": "#/components/schemas/NotificationResource"
+                },
+                "title": "NotificationCollection"
+            },
+            "NotificationPriority": {
+                "type": "string",
+                "enum": [
+                    "transactional",
+                    "marketing"
+                ],
+                "title": "NotificationPriority"
+            },
+            "NotificationResource": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "channel": {
+                        "type": "string"
+                    },
+                    "priority": {
+                        "type": "string"
+                    },
+                    "message": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "provider_reference": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "error_message": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "sent_at": {
+                        "type": "string"
+                    },
+                    "delivered_at": {
+                        "type": "string"
+                    },
+                    "dropped_at": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "channel",
+                    "priority",
+                    "message",
+                    "status",
+                    "provider_reference",
+                    "error_message",
+                    "sent_at",
+                    "delivered_at",
+                    "dropped_at",
+                    "created_at"
+                ],
+                "title": "NotificationResource"
+            },
+            "NotificationStatus": {
+                "type": "string",
+                "enum": [
+                    "queued",
+                    "sent",
+                    "delivered",
+                    "dropped"
+                ],
+                "title": "NotificationStatus"
+            }
+        },
+        "responses": {
+            "ValidationException": {
+                "description": "Validation error",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string",
+                                    "description": "Errors overview."
+                                },
+                                "errors": {
+                                    "type": "object",
+                                    "description": "A detailed description of each field that failed validation.",
+                                    "additionalProperties": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "required": [
+                                "message",
+                                "errors"
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

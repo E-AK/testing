@@ -1,0 +1,8 @@
+parameters:
+    level: 10
+    paths:
+        - app/
+        - config/notifications.php
+        - config/scramble.php
+        - database/
+        - routes/
